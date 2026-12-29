@@ -6,12 +6,20 @@ on:
     types: [completed]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   post:
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Update Telegram status post
+      - name: Checkout output branch
+        uses: actions/checkout@v4
+        with:
+          ref: output
+
+      - name: Build named subscriptions and update Telegram post
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
@@ -19,23 +27,53 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           python3 - <<'PY'
-          import json, os, urllib.request
+          import base64, json, os, urllib.request
           from collections import Counter
           from datetime import datetime
+          from pathlib import Path
+          from urllib.parse import parse_qs, unquote, urlsplit
           from zoneinfo import ZoneInfo
 
           repo = os.environ["REPO"]
-          raw_host = "".join(("https", "://", "raw", ".", "githubusercontent", ".", "com"))
           cdn_host = "".join(("https", "://", "cdn", ".", "jsdelivr", ".", "net"))
           tg_api = "".join(("https", "://", "api", ".", "telegram", ".", "org"))
-          base = f"{raw_host}/{repo}/output"
 
-          vless = urllib.request.urlopen(f"{base}/vless.txt", timeout=20).read().decode("utf-8", "ignore").splitlines()
-          try:
-              ru_raw = urllib.request.urlopen(f"{base}/by-country/RU.txt", timeout=20).read().decode("utf-8", "ignore").splitlines()
-              ru_lines = [x for x in ru_raw if x.startswith("vless://")]
-          except Exception:
-              ru_lines = []
+          def read_vless(path_str: str) -> list[str]:
+              p = Path(path_str)
+              if not p.exists():
+                  return []
+              return [x.strip() for x in p.read_text("utf-8", errors="ignore").splitlines() if x.strip().startswith("vless://")]
+
+          def sort_key(uri: str) -> tuple:
+              core, _, rem = uri.partition("#")
+              q = {k: v[0].lower() for k, v in parse_qs(urlsplit(core).query).items()}
+              sec = q.get("security", "none")
+              net = q.get("type", "tcp")
+              if sec == "tls" and net in ("tcp", "raw", ""):
+                  rank = 0
+              elif sec == "reality" and net == "xhttp":
+                  rank = 1
+              elif sec == "reality":
+                  rank = 2
+              elif sec == "tls" and net == "ws":
+                  rank = 3
+              else:
+                  rank = 4
+              return (rank, unquote(rem).lower())
+
+          def write_sub(out_path: str, title: str, lines: list[str]) -> None:
+              b64_title = base64.b64encode(title.encode("utf-8")).decode("ascii")
+              header = [
+                  f"#profile-title: base64:{b64_title}",
+                  "#profile-update-interval: 3",
+              ]
+              Path(out_path).write_text("\n".join(header + lines) + "\n", "utf-8")
+
+          vless = sorted(read_vless("vless.txt"), key=sort_key)
+          ru_lines = sorted(read_vless("by-country/RU.txt"), key=sort_key)
+
+          write_sub("vless-named.txt", "Europe VPN", vless)
+          write_sub("ru-named.txt", "Europe VPN | Белые списки", ru_lines)
 
           names = {
               "NL": "Нидерланды", "US": "США", "DE": "Германия", "FR": "Франция",
@@ -45,11 +83,9 @@ jobs:
               "CA": "Канада", "JP": "Япония", "SG": "Сингапур", "TR": "Турция",
               "EE": "Эстония", "LV": "Латвия", "LT": "Литва", "RO": "Румыния",
           }
-          from urllib.parse import unquote
-
           counts = Counter()
           for line in vless:
-              if not line.startswith("vless://") or "#" not in line:
+              if "#" not in line:
                   continue
               rem = unquote(line.split("#", 1)[1])
               tokens = rem.replace("-", " ").replace("_", " ").replace("|", " ").split()
@@ -62,12 +98,11 @@ jobs:
 
           top = "\n".join(f"{flag(cc)} {names.get(cc, cc)}: <b>{n} шт.</b>" for cc, n in counts.most_common(12))
           if not top:
-              total = sum(1 for x in vless if x.startswith("vless://"))
-              top = f"Всего активных серверов: <b>{total} шт.</b>"
-          now_msk = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y %H:%M МСК")
+              top = f"Всего активных серверов: <b>{len(vless)} шт.</b>"
 
-          sub_url = f"{cdn_host}/gh/{repo}@output/vless.txt"
-          ru_url = f"{cdn_host}/gh/{repo}@output/by-country/RU.txt"
+          now_msk = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y %H:%M МСК")
+          sub_url = f"{cdn_host}/gh/{repo}@output/vless-named.txt"
+          ru_url = f"{cdn_host}/gh/{repo}@output/ru-named.txt"
           text = (
               "<b>EUROPE VPN · СТАТУС СЕРВЕРОВ</b>\n"
               f"Обновлено: <b>{now_msk}</b>\n\n"
@@ -91,3 +126,11 @@ jobs:
           )
           urllib.request.urlopen(req, timeout=20).read()
           PY
+
+      - name: Commit named subscriptions to output branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
+          git add vless-named.txt ru-named.txt
+          git diff --cached --quiet || git commit -m "Update named sorted subscriptions"
+          git push origin output
