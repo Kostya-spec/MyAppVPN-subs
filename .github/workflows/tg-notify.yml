@@ -64,7 +64,7 @@ jobs:
           if not top:
               total = sum(1 for x in vless if x.startswith("vless://"))
               top = f"Всего активных серверов: <b>{total} шт.</b>"
-              now_msk = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y %H:%M МСК")
+          now_msk = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y %H:%M МСК")
 
           sub_url = f"{cdn_host}/gh/{repo}@output/vless.txt"
           ru_url = f"{cdn_host}/gh/{repo}@output/by-country/RU.txt"
