@@ -1,0 +1,83 @@
+name: tg-notify
+
+on:
+  workflow_run:
+    workflows: ["collect"]
+    types: [completed]
+  workflow_dispatch:
+
+jobs:
+  post:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Update Telegram status post
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+          STATUS_MESSAGE_ID: ${{ secrets.STATUS_MESSAGE_ID }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          from collections import Counter
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+
+          repo = os.environ["REPO"]
+          raw_host = "".join(("https", "://", "raw", ".", "githubusercontent", ".", "com"))
+          cdn_host = "".join(("https", "://", "cdn", ".", "jsdelivr", ".", "net"))
+          tg_api = "".join(("https", "://", "api", ".", "telegram", ".", "org"))
+          base = f"{raw_host}/{repo}/output"
+
+          vless = urllib.request.urlopen(f"{base}/vless.txt", timeout=20).read().decode("utf-8", "ignore").splitlines()
+          try:
+              ru_raw = urllib.request.urlopen(f"{base}/by-country/RU.txt", timeout=20).read().decode("utf-8", "ignore").splitlines()
+              ru_lines = [x for x in ru_raw if x.startswith("vless://")]
+          except Exception:
+              ru_lines = []
+
+          names = {
+              "NL": "Нидерланды", "US": "США", "DE": "Германия", "FR": "Франция",
+              "GB": "Великобритания", "SE": "Швеция", "FI": "Финляндия", "IE": "Ирландия",
+              "IT": "Италия", "PL": "Польша", "AT": "Австрия", "CZ": "Чехия",
+              "CH": "Швейцария", "ES": "Испания", "NO": "Норвегия", "DK": "Дания",
+              "CA": "Канада", "JP": "Япония", "SG": "Сингапур", "TR": "Турция",
+              "EE": "Эстония", "LV": "Латвия", "LT": "Литва", "RO": "Румыния",
+          }
+          counts = Counter()
+          for line in vless:
+              if "#" not in line:
+                  continue
+              rem = line.split("#", 1)[1].split()
+              cc = next((t for t in rem if len(t) == 2 and t.isalpha() and t.isupper()), "")
+              if cc:
+                  counts[cc] += 1
+
+          top = "\n".join(f"{names.get(cc, cc)}: <b>{n} шт.</b>" for cc, n in counts.most_common(12))
+          now_msk = datetime.now(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y %H:%M МСК")
+          sub_url = f"{cdn_host}/gh/{repo}@output/vless.txt"
+          ru_url = f"{cdn_host}/gh/{repo}@output/by-country/RU.txt"
+          text = (
+              "<b>EUROPE VPN · СТАТУС СЕРВЕРОВ</b>\n"
+              f"Обновлено: <b>{now_msk}</b>\n\n"
+              "— Топ локаций —\n"
+              f"{top}\n\n"
+              f"🇷🇺 Белые списки (RU): <b>{len(ru_lines)} шт.</b>\n"
+              f"Основная подписка: <code>{sub_url}</code>\n"
+              f"Белые списки: <code>{ru_url}</code>"
+          )
+          payload = json.dumps({
+              "chat_id": os.environ["CHANNEL_ID"],
+              "message_id": int(os.environ["STATUS_MESSAGE_ID"]),
+              "text": text,
+              "parse_mode": "HTML",
+              "disable_web_page_preview": True,
+          }).encode()
+          req = urllib.request.Request(
+              f"{tg_api}/bot{os.environ['BOT_TOKEN']}/editMessageText",
+              data=payload,
+              headers={"Content-Type": "application/json"},
+          )
+          urllib.request.urlopen(req, timeout=20).read()
+          PY
