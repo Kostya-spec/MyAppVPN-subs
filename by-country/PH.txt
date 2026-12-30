@@ -1,0 +1,1 @@
+vless://a9604957-abf4-477a-8fa9-626e56b42713@149.104.109.145:443?security=reality&sni=www.ubuntu.com&fp=chrome&flow=xtls-rprx-vision&pbk=fQKnKAFfRGtJlV9bZZ7sSs_Lsy6npGuk-5tLmmOZKmo&sid=a3425860ed43dd7d&type=tcp#%F0%9F%87%B5%F0%9F%87%AD%20PH%20reality-0154
